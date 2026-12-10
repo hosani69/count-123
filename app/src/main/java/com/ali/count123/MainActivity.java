@@ -98,6 +98,10 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         web.loadUrl("file:///android_asset/www/index.html");
 
         tts = new TextToSpeech(this, this);
+
+        // Prepare the offline speech model in the background (first launch unpacks it).
+        offline = new OfflineRecognizer(this);
+        if (OfflineRecognizer.hasModelAsset(this)) offline.load(null, null);
     }
 
     @Override
@@ -151,21 +155,30 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         public void stopSpeaking() { main.post(() -> { if (ttsReady) tts.stop(); }); }
 
         @JavascriptInterface
-        public void listen(final String lang, final boolean useSystemUi) {
+        public void listen(final String lang, final String mode) {
             main.post(() -> {
-                pendingSystemUi = useSystemUi;
+                pendingMode = mode;
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     pendingListenLang = lang;
                     requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
                     return;
                 }
-                beginListening(lang, useSystemUi);
+                beginListening(lang, mode);
             });
         }
 
+        /** True when the offline English speech model is inside the app. */
+        @JavascriptInterface
+        public boolean hasOffline() { return OfflineRecognizer.hasModelAsset(MainActivity.this); }
+
         /** Stop recording now and return what was heard so far. */
         @JavascriptInterface
-        public void finishListening() { main.post(() -> { if (recognizer != null && listening) recognizer.stopListening(); }); }
+        public void finishListening() {
+            main.post(() -> {
+                if (offline.isRunning()) offline.finish();
+                else if (recognizer != null && listening) recognizer.stopListening();
+            });
+        }
 
         @JavascriptInterface
         public void stopListening() { main.post(MainActivity.this::cancelListening); }
@@ -188,7 +201,8 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
      *   Google voice window when the in-app recognizer cannot work.
      * ------------------------------------------------------------------ */
     private static final int REQ_SPEECH_UI = 43;
-    private boolean pendingSystemUi = false;
+    private String pendingMode = "offline";
+    private OfflineRecognizer offline;
     private boolean listening = false;
     private int retries = 0;
     private String listenLang = "en";
@@ -232,16 +246,47 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         return i;
     }
 
-    private void beginListening(String lang, boolean useSystemUi) {
+    private void beginListening(String lang, String mode) {
         listenLang = lang;
         retries = 0;
         if (ttsReady) tts.stop();
-        if (useSystemUi || !SpeechRecognizer.isRecognitionAvailable(this) || pickRecognizer() == null) {
+        boolean english = lang == null || !lang.startsWith("ar");
+        if ("offline".equals(mode) && english && OfflineRecognizer.hasModelAsset(this)) {
+            if (offline.isReady()) {
+                main.postDelayed(this::startOffline, 250);
+            } else {
+                js("window.onNativeListenState && window.onNativeListenState('loading')");
+                offline.load(() -> main.post(this::startOffline),
+                        () -> main.post(() -> beginListening(lang, "app")));
+            }
+            return;
+        }
+        if ("google".equals(mode) || !SpeechRecognizer.isRecognitionAvailable(this) || pickRecognizer() == null) {
             if (!launchSystemUi()) js("window.onNativeListenError && window.onNativeListenError('unavailable')");
             return;
         }
         // short pause so the end of Math Frog's voice is not recorded
         main.postDelayed(this::startRecognizer, 250);
+    }
+
+    private void startOffline() {
+        listening = true;
+        offline.start(new OfflineRecognizer.Listener() {
+            @Override public void onReady() { js("window.onNativeListenState && window.onNativeListenState('ready')"); }
+            @Override public void onSpeech() { js("window.onNativeListenState && window.onNativeListenState('speaking')"); }
+            @Override public void onLevel(float level) { js("window.onNativeListenLevel && window.onNativeListenLevel(" + level + ")"); }
+            @Override public void onPartial(String text) { js("window.onNativeListenPartial && window.onNativeListenPartial(" + JSONObject.quote(text) + ")"); }
+            @Override public void onResult(String text) {
+                main.post(() -> { ArrayList<String> l = new ArrayList<>(); l.add(text); deliver(l); });
+            }
+            @Override public void onNoMatch() {
+                main.post(() -> { listening = false; js("window.onNativeListenError && window.onNativeListenError('nomatch')"); });
+            }
+            @Override public void onError(String code) {
+                // offline engine could not record or load: use Google's recognizer instead
+                main.post(() -> { listening = false; startRecognizer(); });
+            }
+        });
     }
 
     private boolean launchSystemUi() {
@@ -358,6 +403,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
 
     private void cancelListening() {
         listening = false;
+        offline.stop();
         if (watchdog != null) main.removeCallbacks(watchdog);
         if (recognizer != null) { try { recognizer.cancel(); } catch (Exception ignored) { } }
         destroyRecognizer();
@@ -389,7 +435,7 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_MIC) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED && pendingListenLang != null) {
-                beginListening(pendingListenLang, pendingSystemUi);
+                beginListening(pendingListenLang, pendingMode);
             } else {
                 js("window.onNativeListenError && window.onNativeListenError('permission')");
             }
@@ -409,12 +455,18 @@ public class MainActivity extends Activity implements TextToSpeech.OnInitListene
     protected void onPause() {
         super.onPause();
         if (ttsReady) tts.stop();
-        // keep listening while the Google voice window is on top of us
+        // keep listening while the Google voice window is on top of us, but stop our own mic recording
+        if (offline != null && offline.isRunning()) {
+            offline.stop();
+            listening = false;
+            js("window.onNativeListenError && window.onNativeListenError('nomatch')");
+        }
     }
 
     @Override
     protected void onDestroy() {
         destroyRecognizer();
+        if (offline != null) offline.stop();
         if (tts != null) tts.shutdown();
         if (web != null) web.destroy();
         super.onDestroy();

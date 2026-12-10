@@ -4,7 +4,7 @@
   var T = function (k, v) { return I18N.t(k, v); };
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var VERSION = '1.1.0';
+  var VERSION = '1.2.0';
   var LV = Num.LEVELS;
   var PLACE_COLOR = ['green', 'blue', 'orange', 'purple', 'coral'];
   var BLOCK_CLASS = ['u', 'r', 'f', 'c', 'tt'];
@@ -17,7 +17,8 @@
   }
   function save(key, v) { try { localStorage.setItem('c123.' + key, JSON.stringify(v)); } catch (e) {} }
 
-  var settings = Object.assign({ lang: 'en', theme: 'system', rate: 0.85, sounds: true, autospeak: true, level: 0, micMode: 'app' }, load('settings', {}));
+  var settings = Object.assign({ lang: 'en', theme: 'system', rate: 0.85, sounds: true, autospeak: true, level: 0, micMode: 'offline' }, load('settings', {}));
+  if (!settings.v12) { settings.micMode = 'offline'; settings.v12 = true; }
   var progress = Object.assign({ stars: {}, best: {} }, load('progress', {}));
   function saveSettings() { save('settings', settings); }
   function saveProgress() { save('progress', progress); }
@@ -507,6 +508,7 @@
         else if (s === 'speaking') heard.textContent = T('listening');
         else if (s === 'end') heard.textContent = T('thinking');
         else if (s === 'systemui') { heard.textContent = T('google_window'); }
+        else if (s === 'loading') { heard.textContent = T('mic_loading'); }
       },
       onLevel: function (db) { Wave.push(db); },
       onPartial: function (text) { heard.textContent = T('i_hear', { x: text }); },
@@ -523,7 +525,7 @@
         heard.textContent = code === 'permission' ? T('mic_denied') : code === 'unavailable' ? T('mic_unavailable')
           : code === 'nomatch' ? T('didnt_catch') : T('mic_error');
       }
-    }, { systemUi: settings.micMode === 'google' });
+    }, { mode: settings.micMode });
   }
 
   /* ---------- QUIZ (multiple choice) ---------- */
@@ -691,7 +693,8 @@
       '<div class="card set-row"><b>' + T('set_language') + '</b>' + seg('slang', [['en', 'English'], ['ar', 'العربية']], settings.lang) + '</div>' +
       '<div class="card set-row"><b>' + T('set_theme') + '</b>' + seg('stheme', [['system', T('theme_system')], ['light', T('theme_light')], ['dark', T('theme_dark')]], settings.theme) + '</div>' +
       '<div class="card set-row"><b>' + T('set_voice') + '</b>' + seg('srate', [[0.7, T('voice_slow')], [0.85, T('voice_normal')]], settings.rate) + '</div>' +
-      '<div class="card set-row"><b>' + T('set_mic') + '</b>' + seg('smic', [['app', T('mic_app')], ['google', T('mic_google')]], settings.micMode) + '</div>' +
+      '<div class="card set-row"><b>' + T('set_mic') + '</b>' + seg('smic', [['offline', T('mic_offline')], ['app', T('mic_app')], ['google', T('mic_google')]], settings.micMode) +
+        '<p class="muted" style="width:100%;font-size:14px">' + T('mic_note') + '</p></div>' +
       '<div class="card set-row"><b>' + T('set_autospeak') + '</b>' + seg('sauto', [['1', T('on')], ['0', T('off')]], settings.autospeak ? '1' : '0') + '</div>' +
       '<div class="card set-row"><b>' + T('set_sounds') + '</b>' + seg('ssnd', [['1', T('on')], ['0', T('off')]], settings.sounds ? '1' : '0') + '</div>' +
       '<div class="row"><button class="btn tonal" id="sabout"><span class="ms">info</span>' + T('about_btn') + '</button>' +

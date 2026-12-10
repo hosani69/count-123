@@ -61,18 +61,23 @@
     else if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   }
 
+  function hasOffline() {
+    if (N && N.hasOffline) { try { return N.hasOffline(); } catch (e) { return false; } }
+    return false;
+  }
   function canListen() {
+    if (hasOffline()) return true;
     if (N && N.hasRecognizer) { try { return N.hasRecognizer(); } catch (e) { return false; } }
     return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   }
 
   /** handlers: {onResult(list), onError(code), onState(state), onLevel(db), onPartial(text)}
-      opts: {systemUi: true to use the Google voice window} */
+      opts: {mode: 'offline' | 'app' (Google in app) | 'google' (Google voice window)} */
   function listen(handlers, opts) {
     stopSpeaking();
     listenHandlers = handlers;
     var lang = window.I18N.lang;
-    if (N && N.listen) { N.listen(lang, !!(opts && opts.systemUi)); return; }
+    if (N && N.listen) { N.listen(lang, (opts && opts.mode) || 'offline'); return; }
     var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SR) { window.onNativeListenError('unavailable'); return; }
     var r = new SR();
@@ -150,7 +155,7 @@
   }
 
   window.Voice = {
-    speak: speak, stopSpeaking: stopSpeaking, canListen: canListen, listen: listen, stopListening: stopListening, finishListening: finishListening,
+    speak: speak, stopSpeaking: stopSpeaking, canListen: canListen, hasOffline: hasOffline, listen: listen, stopListening: stopListening, finishListening: finishListening,
     sfx: {
       right: function () { tone([660, 880, 1320], 0.09, 'triangle'); },
       wrong: function () { tone([300, 220], 0.14, 'sine'); },

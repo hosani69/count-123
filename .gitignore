@@ -6,3 +6,4 @@ local.properties
 *.jks
 *.keystore
 !app/debug.keystore
+app/src/main/assets/model-en-us/
