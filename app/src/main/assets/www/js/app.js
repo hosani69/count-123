@@ -4,7 +4,7 @@
   var T = function (k, v) { return I18N.t(k, v); };
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var VERSION = '1.0.0';
+  var VERSION = '1.1.0';
   var LV = Num.LEVELS;
   var PLACE_COLOR = ['green', 'blue', 'orange', 'purple', 'coral'];
   var BLOCK_CLASS = ['u', 'r', 'f', 'c', 'tt'];
@@ -17,7 +17,7 @@
   }
   function save(key, v) { try { localStorage.setItem('c123.' + key, JSON.stringify(v)); } catch (e) {} }
 
-  var settings = Object.assign({ lang: 'en', theme: 'system', rate: 0.85, sounds: true, autospeak: true, level: 0 }, load('settings', {}));
+  var settings = Object.assign({ lang: 'en', theme: 'system', rate: 0.85, sounds: true, autospeak: true, level: 0, micMode: 'app' }, load('settings', {}));
   var progress = Object.assign({ stars: {}, best: {} }, load('progress', {}));
   function saveSettings() { save('settings', settings); }
   function saveProgress() { save('progress', progress); }
@@ -136,7 +136,7 @@
   var current = 'home';
   var screens = {};
   function go(name, arg) {
-    clearTimers(); Voice.stopSpeaking(); Voice.stopListening();
+    clearTimers(); Voice.stopSpeaking(); Voice.stopListening(); Wave.stop();
     current = name;
     $$('.rail-btn').forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-go') === name || (name === 'about' && b.getAttribute('data-go') === 'settings')); });
     $('#screenTitle').textContent = T('title_' + name);
@@ -386,31 +386,9 @@
         '<div class="qhead"><b>' + T('question_of', { i: st.i + 1, n: TEST_LEN }) + '</b><div class="progress"><i style="width:' + (st.i / TEST_LEN * 100) + '%"></i></div></div>' +
         '<div class="qtext">' + st.q.text + '<button class="btn icon tonal" id="qsay" aria-label="' + T('hear') + '"><span class="ms">volume_up</span></button></div>' +
         st.q.html + '<div style="margin-top:24px">' + frogHTML(T('frog_hi_short'), true) + '</div></div>' +
-        '<div>' +
-        '<div class="card"><div class="answer-row"><div class="answer-box" id="abox">&nbsp;</div>' +
-        '<button class="mic" id="mic" aria-label="' + T('speak_answer') + '"><span class="ms fill">mic</span></button></div>' +
-        '<div class="heard" id="heard"></div>' +
-        (st.q.voiceOnly ? '' :
-          '<div class="keypad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (k) { return '<button class="key" data-k="' + k + '">' + k + '</button>'; }).join('') +
-          '<button class="key fn" data-k="c" aria-label="' + T('clear') + '"><span class="ms">close</span></button><button class="key" data-k="0">0</button>' +
-          '<button class="key fn" data-k="b" aria-label="' + T('clear') + '"><span class="ms">backspace</span></button></div>' +
-          '<button class="btn" id="check" style="width:100%;margin-top:16px"><span class="ms">check</span>' + T('check') + '</button>') +
-        '</div></div></div>';
+        '<div><div class="card">' + answerPadHTML(canVoice) + '</div></div></div>';
       bindFrog();
-      var abox = $('#abox');
-      function show() { abox.textContent = st.entry ? Num.fmt(+st.entry) : ' '; }
-      $$('.key', sc).forEach(function (k) {
-        k.onclick = function () {
-          if (st.locked) return;
-          var v = k.getAttribute('data-k'); sfx('tap');
-          if (v === 'c') st.entry = ''; else if (v === 'b') st.entry = st.entry.slice(0, -1);
-          else if (st.entry.length < maxLen) st.entry = (st.entry === '0' ? '' : st.entry) + v;
-          show();
-        };
-      });
-      if ($('#check')) $('#check').onclick = function () { if (!st.locked && st.entry !== '') answer(+st.entry); };
-      if (!canVoice) { $('#mic').disabled = true; $('#mic').style.opacity = .4; }
-      $('#mic').onclick = function () { listenFor(st, function (n) { st.entry = String(n); show(); answer(n); }); };
+      bindAnswerPad(st, maxLen, answer);
       $('#qsay').onclick = function () { speakQ(st.q); };
       if ($('#replay')) $('#replay').onclick = function () { sayNum(st.q.speakNum); };
       if (settings.autospeak || st.q.speakNum !== undefined) later(function () { speakQ(st.q); }, 350);
@@ -429,26 +407,123 @@
     if (q.speakNum !== undefined) say(q.text, function () { later(function () { sayNum(q.speakNum); }, 200); });
     else say(q.text.replace(/[“”«»]/g, ''));
   }
+  /* ---------- Answer pad: answer box + mic with live waveform + keypad (always) ---------- */
+  function keypadHTML(compact) {
+    if (compact) {
+      return '<div class="keypad row12">' + [1, 2, 3, 4, 5, 6, 7, 8, 9, 0].map(function (k) { return '<button class="key" data-k="' + k + '">' + k + '</button>'; }).join('') +
+        '<button class="key fn" data-k="b" aria-label="' + T('clear') + '"><span class="ms">backspace</span></button>' +
+        '<button class="key fn go" id="check" aria-label="' + T('check') + '"><span class="ms">check</span></button></div>';
+    }
+    return '<div class="keypad">' + [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (k) { return '<button class="key" data-k="' + k + '">' + k + '</button>'; }).join('') +
+      '<button class="key fn" data-k="c" aria-label="' + T('clear') + '"><span class="ms">close</span></button><button class="key" data-k="0">0</button>' +
+      '<button class="key fn" data-k="b" aria-label="' + T('clear') + '"><span class="ms">backspace</span></button></div>' +
+      '<button class="btn" id="check" style="width:100%;margin-top:12px"><span class="ms">check</span>' + T('check') + '</button>';
+  }
+  function answerPadHTML(canVoice, compact) {
+    return '<div class="answer-row"><div class="answer-box" id="abox">&nbsp;</div>' +
+      '<button class="mic" id="mic" aria-label="' + T('speak_answer') + '"' + (canVoice ? '' : ' disabled') + '><span class="ms fill">mic</span></button></div>' +
+      '<div class="wave-wrap" id="wavewrap"><canvas id="wave"></canvas></div>' +
+      '<div class="heard" id="heard">' + (canVoice ? T('tap_mic') : T('mic_unavailable')) + '</div>' +
+      (compact ? '' : keypadHTML());
+  }
+  /** Wires the pad. st needs {entry, locked, q:{answer}}; onSubmit(n) is called with the answer. */
+  function bindAnswerPad(st, maxLen, onSubmit) {
+    var abox = $('#abox');
+    st.entry = '';
+    function show() { abox.textContent = st.entry ? Num.fmt(+st.entry) : ' '; }
+    $$('.key').forEach(function (k) {
+      k.onclick = function () {
+        if (st.locked) return;
+        if ($('#mic').classList.contains('on')) stopMic();
+        var v = k.getAttribute('data-k'); sfx('tap');
+        if (v === 'c') st.entry = ''; else if (v === 'b') st.entry = st.entry.slice(0, -1);
+        else if (st.entry.length < maxLen) st.entry = (st.entry === '0' ? '' : st.entry) + v;
+        show();
+      };
+    });
+    $('#check').onclick = function () { if (!st.locked && st.entry !== '') onSubmit(+st.entry); };
+    $('#mic').onclick = function () { listenFor(st, function (n) { st.entry = String(n); show(); onSubmit(n); }); };
+    Wave.attach($('#wave'));
+    return { show: show };
+  }
+
+  /* Live waveform drawn from the microphone level. */
+  var Wave = {
+    canvas: null, levels: [], on: false, raf: 0, lastPush: 0, t: 0,
+    attach: function (c) { this.canvas = c; this.on = false; this.levels = []; this.draw(); },
+    start: function () { this.on = true; this.levels = []; this.lastPush = 0; this.loop(); },
+    stop: function () { this.on = false; cancelAnimationFrame(this.raf); this.draw(); },
+    push: function (db) {
+      var v = Math.max(0, Math.min(1, (db + 2) / 11));
+      this.levels.push(Math.sqrt(v)); if (this.levels.length > 64) this.levels.shift();
+      this.lastPush = Date.now();
+    },
+    loop: function () {
+      var self = this;
+      if (!self.on) return;
+      self.t += 1;
+      // keep the line moving gently even before sound arrives, so the child sees it is listening
+      if (Date.now() - self.lastPush > 120) { self.levels.push(0.06 + 0.04 * Math.abs(Math.sin(self.t / 6))); if (self.levels.length > 64) self.levels.shift(); }
+      self.draw();
+      self.raf = requestAnimationFrame(function () { self.loop(); });
+    },
+    draw: function () {
+      var c = this.canvas; if (!c || !c.isConnected) return;
+      var dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+      if (c.width !== Math.round(w * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+      var g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+      var n = 48, bw = w / n, mid = h / 2;
+      var dark = document.documentElement.classList.contains('dark');
+      for (var i = 0; i < n; i++) {
+        var v = this.on ? (this.levels[this.levels.length - n + i] || 0.04) : 0.04;
+        var bh = Math.max(4, v * (h - 8));
+        g.fillStyle = !this.on ? (dark ? 'rgba(255,255,255,.25)' : 'rgba(27,31,59,.18)') : v > 0.35 ? '#9BCB3B' : v > 0.15 ? '#1268B5' : (dark ? '#5BA4E6' : '#1268B5');
+        var x = i * bw + bw * 0.2, r = Math.min(3, bw * 0.3);
+        g.beginPath();
+        if (g.roundRect) g.roundRect(x, mid - bh / 2, bw * 0.6, bh, r); else g.rect(x, mid - bh / 2, bw * 0.6, bh);
+        g.fill();
+      }
+    }
+  };
+
+  function stopMic() {
+    Voice.stopListening(); Wave.stop();
+    var mic = $('#mic'); if (mic) mic.classList.remove('on');
+    var heard = $('#heard'); if (heard) heard.textContent = T('tap_mic');
+  }
+
   /** Listen for a spoken number; calls onNumber(n) with the best match. */
   function listenFor(st, onNumber) {
     if (st.locked) return;
     var mic = $('#mic'), heard = $('#heard');
-    if (mic.classList.contains('on')) { Voice.stopListening(); mic.classList.remove('on'); heard.textContent = ''; return; }
-    mic.classList.add('on'); heard.textContent = T('listening');
+    if (!mic) return;
+    // second tap while listening: finish now and use what was heard
+    if (mic.classList.contains('on')) { heard.textContent = T('thinking'); Voice.finishListening(); return; }
+    mic.classList.add('on'); heard.textContent = T('get_ready'); Wave.start();
+    var done = function () { mic.classList.remove('on'); Wave.stop(); };
     Voice.listen({
+      onState: function (s) {
+        if (s === 'ready') heard.textContent = T('speak_now');
+        else if (s === 'speaking') heard.textContent = T('listening');
+        else if (s === 'end') heard.textContent = T('thinking');
+        else if (s === 'systemui') { heard.textContent = T('google_window'); }
+      },
+      onLevel: function (db) { Wave.push(db); },
+      onPartial: function (text) { heard.textContent = T('i_hear', { x: text }); },
       onResult: function (list) {
-        mic.classList.remove('on');
+        done();
         var nums = Num.parseSpoken(list);
-        if (!nums.length) { heard.textContent = T('didnt_catch'); return; }
+        if (!nums.length) { heard.textContent = T('didnt_catch') + (list && list[0] ? ' (' + list[0] + ')' : ''); sfx('wrong'); return; }
         var n = nums.indexOf(st.q.answer) >= 0 ? st.q.answer : nums[0];
         heard.textContent = T('i_heard', { x: Num.fmt(n) });
         onNumber(n);
       },
       onError: function (code) {
-        mic.classList.remove('on');
-        heard.textContent = code === 'permission' ? T('mic_denied') : code === 'unavailable' ? T('mic_unavailable') : T('didnt_catch');
+        done();
+        heard.textContent = code === 'permission' ? T('mic_denied') : code === 'unavailable' ? T('mic_unavailable')
+          : code === 'nomatch' ? T('didnt_catch') : T('mic_error');
       }
-    });
+    }, { systemUi: settings.micMode === 'google' });
   }
 
   /* ---------- QUIZ (multiple choice) ---------- */
@@ -562,23 +637,21 @@
         $('#gtext').textContent = T('q_bigger');
         area.innerHTML = '<div class="duel">' + shuffle([n, m]).map(function (o) { return '<button class="opt" data-v="' + o + '">' + Num.fmt(o) + '</button>'; }).join('') + '</div>';
         bindOpts(area);
-      } else { // say it fast
+      } else { // say it fast (voice, keypad always available)
         n = richNumber(lv); st.q = n;
         $('#gtext').textContent = T('q_say_number');
-        area.innerHTML = '<div class="showcase" style="min-height:180px"><div class="bignum">' + coloredNum(n, lv.places) + '</div></div>' +
-          '<div class="row center"><button class="mic" id="mic"><span class="ms fill">mic</span></button></div><div class="heard" id="heard"></div>';
-        var fake = { locked: false, q: { answer: n } };
-        var listenNow = function () {
-          if (st.over) return;
-          listenFor(fake, function (said) {
-            if (st.over) return;
-            var ok = said === n; hit(ok);
-            $('.bignum', area).style.color = ok ? 'var(--green)' : 'var(--coral)';
-            later(next, ok ? 500 : 1000);
-          });
-        };
-        $('#mic').onclick = listenNow;
-        listenNow();
+        area.innerHTML = '<div class="say-top"><div class="bignum">' + coloredNum(n, lv.places) + '</div>' +
+          '<div>' + answerPadHTML(Voice.canListen(), true) + '</div></div>' + keypadHTML(true);
+        var pad = { entry: '', locked: false, q: { answer: n } };
+        bindAnswerPad(pad, String(lv.max).length + 1, function (said) {
+          if (st.over || pad.locked) return;
+          pad.locked = true; Voice.stopListening(); Wave.stop();
+          var ok = said === n; hit(ok);
+          $('#abox').classList.add(ok ? 'ok' : 'bad');
+          $('.bignum', area).style.color = ok ? 'var(--green)' : 'var(--coral)';
+          later(next, ok ? 500 : 1000);
+        });
+        if (settings.micMode !== 'google' && Voice.canListen()) later(function () { if (!st.over && !pad.locked) $('#mic').click(); }, 300);
       }
     }
     function bindOpts(area) {
@@ -618,6 +691,7 @@
       '<div class="card set-row"><b>' + T('set_language') + '</b>' + seg('slang', [['en', 'English'], ['ar', 'العربية']], settings.lang) + '</div>' +
       '<div class="card set-row"><b>' + T('set_theme') + '</b>' + seg('stheme', [['system', T('theme_system')], ['light', T('theme_light')], ['dark', T('theme_dark')]], settings.theme) + '</div>' +
       '<div class="card set-row"><b>' + T('set_voice') + '</b>' + seg('srate', [[0.7, T('voice_slow')], [0.85, T('voice_normal')]], settings.rate) + '</div>' +
+      '<div class="card set-row"><b>' + T('set_mic') + '</b>' + seg('smic', [['app', T('mic_app')], ['google', T('mic_google')]], settings.micMode) + '</div>' +
       '<div class="card set-row"><b>' + T('set_autospeak') + '</b>' + seg('sauto', [['1', T('on')], ['0', T('off')]], settings.autospeak ? '1' : '0') + '</div>' +
       '<div class="card set-row"><b>' + T('set_sounds') + '</b>' + seg('ssnd', [['1', T('on')], ['0', T('off')]], settings.sounds ? '1' : '0') + '</div>' +
       '<div class="row"><button class="btn tonal" id="sabout"><span class="ms">info</span>' + T('about_btn') + '</button>' +
@@ -631,6 +705,7 @@
     bindSeg('slang', function (v) { settings.lang = v; applyLang(); });
     bindSeg('stheme', function (v) { settings.theme = v; applyTheme(); });
     bindSeg('srate', function (v) { settings.rate = +v; say(T('frog_hi_short')); });
+    bindSeg('smic', function (v) { settings.micMode = v; });
     bindSeg('sauto', function (v) { settings.autospeak = v === '1'; });
     bindSeg('ssnd', function (v) { settings.sounds = v === '1'; });
     $('#sabout').onclick = function () { go('about'); };
