@@ -38,7 +38,8 @@ android {
         release {
             minifyEnabled false
             def ks = System.getenv('COUNT123_KEYSTORE')
-            signingConfig (ks && new File(ks).exists()) ? signingConfigs.release : signingConfigs.debug
+            def useRelease = ks != null && new File(ks).exists()
+            signingConfig = useRelease ? signingConfigs.release : signingConfigs.debug
         }
     }
 
